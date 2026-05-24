@@ -1,4 +1,5 @@
 <?php
+@session_start();
 /**
  * This file is modified
  * by yybird
@@ -17,6 +18,13 @@ require_once $_SERVER['DOCUMENT_ROOT']."/OJ/include/problem.php";
 $add_problem_mod=false;
 if(isset($_GET['new_problem'])){
     $add_problem_mod=true;
+}
+$default_problem_type = 0;
+if ($add_problem_mod && isset($_GET['problem_type'])) {
+    $requested_problem_type = strtolower(trim($_GET['problem_type']));
+    if ($requested_problem_type === "1" || $requested_problem_type === "prompt") {
+        $default_problem_type = 1;
+    }
 }
 if(!$add_problem_mod){
     if(isset($_GET['id'])) {
@@ -45,7 +53,7 @@ if(!$add_problem_mod){
 <?php if (isset($_GET['id']) || $add_problem_mod): ?>
   <title><?php
       if($add_problem_mod){
-          echo "Add New Problem";
+          echo $default_problem_type === 1 ? "Add New Prompt Problem" : "Add New Problem";
       }
       else{
           echo "Edit Problem:".$pid;
@@ -55,7 +63,7 @@ if(!$add_problem_mod){
     <h1>
         <?php
         if($add_problem_mod){
-            echo "Add New Problem";
+            echo $default_problem_type === 1 ? "Add New Prompt Problem" : "Add New Problem";
         }
         else{
             echo<<<HTML
@@ -190,6 +198,62 @@ HTML;
           <label class="radio-inline"><input type="radio" name="spj" value="1" <?php if(!$add_problem_mod)echo $row->spj=="1"?"checked":""?>>Y</label>
         </div>
       </div>
+      <?php
+      $cur_problem_type = $default_problem_type;
+      if (!$add_problem_mod && isset($row->problem_type)) {
+          $cur_problem_type = intval($row->problem_type) === 1 ? 1 : 0;
+      }
+      $cur_standard_length = 200;
+      if (!$add_problem_mod && isset($row->standard_length) && intval($row->standard_length) > 0) {
+          $cur_standard_length = intval($row->standard_length);
+      }
+      $cur_prompt_submit_limit = 0;
+      if (!$add_problem_mod && isset($row->prompt_submit_limit) && intval($row->prompt_submit_limit) > 0) {
+          $cur_prompt_submit_limit = intval($row->prompt_submit_limit);
+      }
+      $cur_prompt_token_limit = 0;
+      if (!$add_problem_mod && isset($row->prompt_token_limit) && intval($row->prompt_token_limit) > 0) {
+          $cur_prompt_token_limit = intval($row->prompt_token_limit);
+      }
+      ?>
+      <?php if ($add_problem_mod): ?>
+        <input type="hidden" name="problem_type" value="<?php echo $cur_problem_type; ?>">
+      <?php else: ?>
+        <div class="form-group">
+          <label for="" class="col-sm-2 control-label">Problem Type</label>
+          <div class="col-sm-10">
+            <label class="radio-inline"><input type="radio" name="problem_type" value="0" <?php echo $cur_problem_type === 0 ? "checked" : ""; ?>>Normal</label>
+            <label class="radio-inline"><input type="radio" name="problem_type" value="1" <?php echo $cur_problem_type === 1 ? "checked" : ""; ?>>Prompt Judge</label>
+          </div>
+        </div>
+      <?php endif; ?>
+      <?php if (!$add_problem_mod || $cur_problem_type === 1): ?>
+        <div class="form-group">
+          <label for="" class="col-sm-2 control-label">Standard Length</label>
+          <div class="col-sm-10">
+            <input class="form-control" type="text" name="standard_length" value="<?php echo $cur_standard_length; ?>">
+            <small>Only used for Prompt Judge. Default 200.</small>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="" class="col-sm-2 control-label">Submit Limit</label>
+          <div class="col-sm-10">
+            <input class="form-control" type="text" name="prompt_submit_limit" value="<?php echo $cur_prompt_submit_limit; ?>">
+            <small>Max submits per user per day. 0 = unlimited. Only for Prompt Judge.</small>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="" class="col-sm-2 control-label">Token Limit</label>
+          <div class="col-sm-10">
+            <input class="form-control" type="text" name="prompt_token_limit" value="<?php echo $cur_prompt_token_limit; ?>">
+            <small>Max estimated tokens per submit. 0 = unlimited. Only for Prompt Judge.</small>
+          </div>
+        </div>
+      <?php else: ?>
+        <input type="hidden" name="standard_length" value="200">
+        <input type="hidden" name="prompt_submit_limit" value="0">
+        <input type="hidden" name="prompt_token_limit" value="0">
+      <?php endif; ?>
 
       <!-- tag -->
       <style>
@@ -367,6 +431,14 @@ if(isset($_POST['problem_id'])){
     if (strlen($author)>=2 && $author[strlen($author)-2] == ',') $author = substr($author, 0, strlen($author)-2);
     $source=$_POST['source'];
     $spj=$_POST['spj'];
+    $problem_type=isset($_POST['problem_type']) ? intval($_POST['problem_type']) : 0;
+    $problem_type = $problem_type === 1 ? 1 : 0;
+    $standard_length = isset($_POST['standard_length']) ? intval($_POST['standard_length']) : 200;
+    if ($standard_length <= 0) {
+        $standard_length = 200;
+    }
+    $prompt_submit_limit = isset($_POST['prompt_submit_limit']) ? intval($_POST['prompt_submit_limit']) : 0;
+    $prompt_token_limit = isset($_POST['prompt_token_limit']) ? intval($_POST['prompt_token_limit']) : 0;
     //remove original samples
     $sql="SELECT COUNT(1) FROM problem_samples WHERE problem_id=$id";
     $original_sample_cnt=$mysqli->query($sql)->fetch_array()[0];
@@ -380,7 +452,7 @@ if(isset($_POST['problem_id'])){
         //echo "<pre>remove $path:$success</pre>";
     }
     if(isset($_POST['add_problem_mod'])){
-        $id=addproblem($problemset, $title, $time_limit, $memory_limit, $description, $input, $output, $hint, $author, $source, $spj, $OJ_DATA );
+        $id=addproblem($problemset, $title, $time_limit, $memory_limit, $description, $input, $output, $hint, $author, $source, $spj, $problem_type, $standard_length, $OJ_DATA, $prompt_submit_limit, $prompt_token_limit );
         mkdir($OJ_DATA."/$id");
     }
     $sql="DELETE FROM problem_samples WHERE problem_id=$id";
@@ -461,7 +533,7 @@ SQL;
     }
     else{
         $sql="UPDATE `problem` set `problemset`='$problemset',`title`='$title',`time_limit`='$time_limit',`memory_limit`='$memory_limit',
-          `description`='$description',`input`='$input',`output`='$output',`hint`='$hint',author='$author',`source`='$source',`spj`=$spj,`in_date`=NOW()
+          `description`='$description',`input`='$input',`output`='$output',`hint`='$hint',author='$author',`source`='$source',`spj`=$spj,`problem_type`=$problem_type,`standard_length`=$standard_length,`prompt_submit_limit`=$prompt_submit_limit,`prompt_token_limit`=$prompt_token_limit,`in_date`=NOW()
           WHERE `problem_id`=$id";
         @$mysqli->query($sql) or die($mysqli->error);
         echo "Edit OK!";

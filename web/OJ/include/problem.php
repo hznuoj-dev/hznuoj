@@ -8,7 +8,7 @@
 
 <?php
 
-  function addproblem($problemset, $title, $time_limit, $memory_limit, $description, $input, $output, $hint, $author, $source, $spj,$OJ_DATA) {
+  function addproblem($problemset, $title, $time_limit, $memory_limit, $description, $input, $output, $hint, $author, $source, $spj, $problem_type, $standard_length, $OJ_DATA, $prompt_submit_limit = 0, $prompt_token_limit = 0) {
     global $mysqli;
     $title=$mysqli->real_escape_string($title);
     $problemset=$mysqli->real_escape_string($problemset);
@@ -17,18 +17,23 @@
     $description=$mysqli->real_escape_string($description);
     $input=$mysqli->real_escape_string($input);
     $output=$mysqli->real_escape_string($output);
-    $sample_input=$mysqli->real_escape_string($sample_input);
-    $sample_output=$mysqli->real_escape_string($sample_output);
   //  $test_input=($test_input);
   //  $test_output=($test_output);
     $hint=$mysqli->real_escape_string($hint);
     $author = $mysqli->real_escape_string($author);
     $source=$mysqli->real_escape_string($source);
   //  $spj=($spj);
+    $problem_type = intval($problem_type) === 1 ? 1 : 0;
+    $standard_length = intval($standard_length);
+    if ($standard_length <= 0) {
+      $standard_length = 200;
+    }
+    $prompt_submit_limit = intval($prompt_submit_limit);
+    $prompt_token_limit = intval($prompt_token_limit);
     $sql = "INSERT into `problem` (`problemset`,`title`,`time_limit`,`memory_limit`,
-    `description`,`input`,`output`,`hint`, author, `source`,`spj`,`in_date`,`defunct`)
+    `description`,`input`,`output`,`hint`, author, `source`,`spj`,`problem_type`,`standard_length`,`prompt_submit_limit`,`prompt_token_limit`,`in_date`,`defunct`)
     VALUES('$problemset','$title','$time_limit','$memory_limit','$description','$input',
-    '$output','$hint','$author','$source','$spj',NOW(),'Y')";
+    '$output','$hint','$author','$source','$spj','$problem_type','$standard_length','$prompt_submit_limit','$prompt_token_limit',NOW(),'Y')";
     @$mysqli->query ( $sql ) or die ( $mysqli->error );
     $pid = $mysqli->insert_id;
     // echo $sql;

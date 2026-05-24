@@ -24,7 +24,7 @@
         if($OJ_SAE)
       ;//need more code to delete files
     else
-      system("rm -rf $basedir");
+      system("rm -rf " . escapeshellarg($basedir));
         $sql="delete FROM `problem` WHERE `problem_id`=$id";
         $mysqli->query($sql) or die($mysqli->error);
         $sql="UPDATE solution SET problem_id=NULL WHERE problem_id=$id";

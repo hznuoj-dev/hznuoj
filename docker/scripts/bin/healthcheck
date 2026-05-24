@@ -13,6 +13,13 @@ for service in "${SERVICES[@]}"; do
     fi
 done
 
+if pgrep -f 'mini_judged' >/dev/null 2>&1; then
+    printf "mini_judged ok | "
+else
+    printf "mini_judged dead | "
+    ret=1
+fi
+
 BASEURL="http://localhost/OJ"
 if curl --silent --fail "$BASEURL/" >/dev/null; then
     printf "http ok"
