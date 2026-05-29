@@ -327,6 +327,85 @@ function can_see_res_info($sid) {
     return false;
 }
 
+// ============ Token Quota System ============
+// 检查用户是否在 token 白名单中（免受 token 限制）
+function is_token_whitelisted($user_id) {
+    global $mysqli;
+    $uid = $mysqli->real_escape_string($user_id);
+    $sql = "SELECT COUNT(1) FROM token_whitelist WHERE user_id='$uid'";
+    return $mysqli->query($sql)->fetch_array()[0] > 0;
+}
+
+// 获取用户的权限层级（group_order）
+function get_user_order($user_id) {
+    global $mysqli;
+    $uid = $mysqli->real_escape_string($user_id);
+    $sql = "SELECT MIN(pg.group_order) FROM privilege p
+            INNER JOIN privilege_groups pg ON p.rightstr = pg.group_name
+            WHERE p.user_id='$uid'";
+    $res = $mysqli->query($sql);
+    if ($res && $res->num_rows) {
+        $row = $res->fetch_array();
+        return $row[0] !== null ? intval($row[0]) : 99999;
+    }
+    return 99999;
+}
+
+// 检查用户是否需要受全局 token 限制
+// teacher(order>=2) 及以下的用户受限，除非在白名单中
+function is_token_restricted($user_id) {
+    $order = get_user_order($user_id);
+    if ($order === 99999) return true;  // 无权限组的用户视为受限
+    if ($order < 2) return false;       // root(0), admin(1) 不受限
+    if (is_token_whitelisted($user_id)) return false;  // 白名单用户不受限
+    return true;  // teacher(order=2) 及以下受限
+}
+
+// 获取全局 token 设置
+function get_token_settings() {
+    global $mysqli;
+    $sql = "SELECT token_quota, token_used, token_reset_date FROM more_settings";
+    $res = $mysqli->query($sql);
+    return $res->fetch_assoc();
+}
+
+// 检查并消耗 token（在 API 调用前检查）
+// 返回 true 表示允许，false 表示已超限
+function consume_token_quota($user_id, $tokens_to_use) {
+    global $mysqli;
+    $uid = $mysqli->real_escape_string($user_id);
+    $tokens = intval($tokens_to_use);
+
+    // 检查是否需要限制
+    if (!is_token_restricted($uid)) return true;
+
+    // 检查全局配额
+    $settings = get_token_settings();
+    $quota = intval($settings['token_quota']);
+    $used = intval($settings['token_used']);
+    $reset_date = $settings['token_reset_date'];
+
+    // 如果设置了重置日期且已过期，重置计数器
+    $today = date('Y-m-d');
+    if ($reset_date && $today > $reset_date) {
+        $mysqli->query("UPDATE more_settings SET token_used = 0, token_reset_date = NULL");
+        $used = 0;
+    }
+
+    if ($used + $tokens > $quota) return false;
+
+    // 消耗 token
+    $mysqli->query("UPDATE more_settings SET token_used = token_used + $tokens");
+    $mysqli->query("INSERT INTO token_usage_log (user_id, tokens_used, api_endpoint) VALUES ('$uid', $tokens, 'chat')");
+    return true;
+}
+
+// 只有 teacher 以上的用户（root/administrator）可以管理 token 设置
+function can_manage_token_settings() {
+    if (!isset($_SESSION['user_id'])) return false;
+    return get_user_order($_SESSION['user_id']) < 2;
+}
+
 function get_problemset($pid){
     global $mysqli;
     $sql="SELECT problemset FROM problem WHERE problem_id=$pid";

@@ -38,12 +38,28 @@ if ($ai_module == 0) {
     exit();
 }
 
-// 查询当前用户是否正处于AI对话中
+// Token 配额检查（teacher 及以下用户受限）
+if (is_token_restricted($uid)) {
+    $estimated_tokens = ceil(strlen($question ?? '') / 3.5) + 500;  // 估算输入+输出token
+    if (!consume_token_quota($uid, $estimated_tokens)) {
+        $settings = get_token_settings();
+        $quota = intval($settings['token_quota']);
+        echo "data: " . json_encode([
+            "code" => "496",
+            "error" => "Global token quota exceeded. Current limit: $quota tokens. Please contact administrator."
+        ]) . "\n\n";
+        flush();
+        exit();
+    }
+}
 
+// 查询当前用户是否正处于AI对话中
 $currentTime = time();
 if (isset($_SESSION['last_chat_time'])) {
     $lastChatTime = $_SESSION['last_chat_time'];
     if (($currentTime - $lastChatTime) < 5) {
+        // 如果被 5 秒限制拦截，回退刚才消耗的 token
+        $mysqli->query("UPDATE more_settings SET token_used = GREATEST(token_used - $estimated_tokens, 0)");
         echo "data: " . json_encode(["code" => "497", "error" => "In Conversation now"]) . "\n\n";
         flush();
         exit();
