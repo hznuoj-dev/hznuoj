@@ -138,6 +138,8 @@ $sample_sql="select ".$sample_fields." from problem where problem_id in (select 
 }
 
 $view_src="";
+$view_prompt="";
+$selected_language=null;
 $problem_type=0;
 $prompt_standard_length = 200;
 $prompt_submit_limit = 0;
@@ -146,12 +148,25 @@ if(isset($_GET['sid'])){
     $sid=intval($_GET['sid']);
     $ok = canSeeSource($sid);
     if ($ok==true){
-        $sql="SELECT `source` FROM `source_code` WHERE `solution_id`='".$sid."'";
+        $sql="SELECT sc.`source`, s.`language`
+              FROM `source_code` sc
+              INNER JOIN `solution` s ON s.`solution_id`=sc.`solution_id`
+              WHERE sc.`solution_id`='".$sid."'";
         $result=$mysqli->query($sql);
         $row=$result->fetch_object();
-        if($row)
+        if($row) {
             $view_src=$row->source;
+            $selected_language=intval($row->language);
+        }
         $result->free();
+
+        $prompt_submission = prompt_submission_get_by_solution_id($sid);
+        if ($prompt_submission) {
+            $is_owner = strtolower($prompt_submission['user_id']) === strtolower($_SESSION['user_id']);
+            if ($is_owner || HAS_PRI("enter_admin_page")) {
+                $view_prompt = $prompt_submission['prompt'];
+            }
+        }
     }
 
 }

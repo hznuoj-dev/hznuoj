@@ -90,9 +90,37 @@
             <li>&#x5168;&#x5C40; Token &#x4E0A;&#x9650;&#xFF1A;<strong><?php echo $global_token > 0 ? $global_token." tokens" : "&#x4E0D;&#x9650;&#x5236;"; ?></strong></li>
           </ul>
         </div>
+        <?php
+          $prompt_langmask = isset($contest_langmask) ? intval($contest_langmask) : intval($OJ_LANGMASK);
+          $prompt_enabled_languages = array();
+          foreach ($language_order as $language_id) {
+              if ($prompt_langmask & (1 << $language_id)) {
+                  $prompt_enabled_languages[] = intval($language_id);
+              }
+          }
+
+          if ($selected_language !== null) {
+              $prompt_default_language = intval($selected_language);
+          } else {
+              $prompt_default_language = get_python3_language_id();
+          }
+          if (!in_array($prompt_default_language, $prompt_enabled_languages, true)) {
+              $prompt_default_language = count($prompt_enabled_languages) > 0 ? $prompt_enabled_languages[0] : -1;
+          }
+        ?>
+        <div class="am-form-group">
+          <label for="language">Language / Version</label>
+          <select id="language" name="language" data-am-selected="{searchBox: 1, maxHeight: 400}" required>
+            <?php foreach ($prompt_enabled_languages as $language_id): ?>
+              <option value="<?php echo $language_id; ?>" <?php echo $language_id === $prompt_default_language ? "selected" : ""; ?>>
+                <?php echo htmlentities($language_name[$language_id], ENT_QUOTES, "UTF-8"); ?>
+              </option>
+            <?php endforeach; ?>
+          </select>
+        </div>
         <div class="am-form-group">
           <label for="prompt">提示词</label>
-          <textarea id="prompt" name="prompt" class="am-form-field" rows="12" maxlength="1000" required></textarea>
+          <textarea id="prompt" name="prompt" class="am-form-field" rows="12" maxlength="1000" required><?php echo htmlentities($view_prompt, ENT_QUOTES, "UTF-8"); ?></textarea>
           <small>
             长度限制：1 - 1000 个规范化单位。规则：去首尾空白、连续空白合并为一个空格；
             中文按字符计数，英文按单词计数，数字按数值字面量计数。

@@ -117,6 +117,9 @@
     .pcell-wa{
       background: #ff6b6b;
     }
+    .pcell-partial{
+      background: #fff3cd;
+    }
     .pcell-pd{
       background: #ccc;
     }
@@ -222,6 +225,8 @@
               else{
                 $cell_class.="pcell-ac";
               }
+            }else if(!empty($prompt_problem[$j]) && isset($U[$i]->p_prompt_score[$j]) && $U[$i]->p_prompt_score[$j]>0) {
+              $cell_class.="pcell-partial";
             }else if(isset($U[$i]->p_wa_num[$j])&&isset($U[$i]->p_wa_num[$j])&&$U[$i]->p_wa_num[$j]>0) {
               $cell_class.="pcell-wa";
             }
@@ -230,12 +235,26 @@
             //echo "<pre>";
             
             //echo "</pre>";
-            if($U[$i]->p_wa_num[$j]>0 || $U[$i]->p_ac_sec[$j]>0 || $U[$i]->try_after_lock[$j]>0){
+            if((isset($U[$i]->p_wa_num[$j]) && $U[$i]->p_wa_num[$j]>0) ||
+              (isset($U[$i]->p_ac_sec[$j]) && $U[$i]->p_ac_sec[$j]>0) ||
+              (isset($U[$i]->p_prompt_score[$j]) && $U[$i]->p_prompt_score[$j]>0) ||
+              (isset($U[$i]->try_after_lock[$j]) && $U[$i]->try_after_lock[$j]>0)){
               $cell_class.=" has-num";
               $data_toggle.="data-am-modal=\"{target: '#modal-submission', width:1000}\"";
             }
             echo "<td class='$cell_class' id='pcell $uuid $probelm_lable' $data_toggle>";
             if(isset($U[$i])){
+              if (!empty($prompt_problem[$j])) {
+                if (isset($U[$i]->p_prompt_score[$j])) {
+                  $prompt_score=rtrim(rtrim(number_format($U[$i]->p_prompt_score[$j], 2, '.', ''), '0'), '.');
+                  echo "<span class='ac-time'>".$prompt_score."</span>";
+                } else {
+                  echo "-";
+                }
+                echo "</td>";
+                continue;
+              }
+
               if (isset($U[$i]->p_ac_sec[$j])&&$U[$i]->p_ac_sec[$j]>0)
                 echo "<span class='ac-time'>".floor($U[$i]->p_ac_sec[$j]/60)."</span><br>";
 

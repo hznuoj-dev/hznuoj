@@ -14,6 +14,7 @@ require_once('./include/db_info.inc.php');
 require_once('./include/setlang.php');
 require_once("./include/const.inc.php");
 require_once("./include/my_func.inc.php");
+require_once("./include/prompt_judge.inc.php");
 
 $view_title= $MSG_CONTEST.$MSG_RANKLIST;
 $title="";
@@ -24,6 +25,8 @@ class TM {
     var $score;
     var $p_wa_num;
     var $p_ac_sec;
+    var $p_prompt_score;
+    var $p_prompt_accepted;
     var $is_unknown;
     var $user_id;
     var $nick;
@@ -38,10 +41,47 @@ class TM {
         $this->try_after_lock=array();
         $this->p_wa_num=array(0);
         $this->p_ac_sec=array(0);
+        $this->p_prompt_score=array();
+        $this->p_prompt_accepted=array();
         $this->is_unknown=array(0);
     }
-    function Add($pid,$sec,$res){
-        global $problem_score;
+    function Add($pid,$sec,$res,$solution_id=0,$pass_rate=0){
+        global $problem_score, $prompt_problem, $prompt_standard_length, $prompt_lengths;
+        if (!empty($prompt_problem[$pid])) {
+            if ($res==-1) {
+                $this->try_after_lock[$pid]++;
+                return;
+            }
+            if ($res<=3) {
+                $this->is_unknown[$pid]=true;
+                return;
+            }
+
+            $prompt_length=isset($prompt_lengths[$solution_id])?intval($prompt_lengths[$solution_id]):0;
+            $raw_score=calculate_prompt_score(
+                intval($res),
+                floatval($pass_rate),
+                $prompt_length,
+                $prompt_standard_length[$pid]
+            );
+            $submission_score=round($problem_score[$pid]*$raw_score/100, 2);
+            $previous_score=isset($this->p_prompt_score[$pid])?$this->p_prompt_score[$pid]:0;
+            if ($submission_score>$previous_score) {
+                $this->score+=($submission_score-$previous_score);
+                $this->p_prompt_score[$pid]=$submission_score;
+            }
+
+            if ($res==4 && empty($this->p_prompt_accepted[$pid])) {
+                $this->p_prompt_accepted[$pid]=true;
+                $this->p_ac_sec[$pid]=$sec;
+                $this->solved++;
+                if(!isset($this->p_wa_num[$pid])) $this->p_wa_num[$pid]=0;
+                $this->time+=$sec+$this->p_wa_num[$pid]*1200;
+            } else if ($res!=4 && $res!=11 && $res!=5) {
+                $this->p_wa_num[$pid]=isset($this->p_wa_num[$pid])?$this->p_wa_num[$pid]+1:1;
+            }
+            return;
+        }
         if (isset($this->p_ac_sec[$pid])&&$this->p_ac_sec[$pid]>0) return;
         if ($res==-1){ //Try times after locking
             $this->try_after_lock[$pid]++;
@@ -89,19 +129,37 @@ $cid=intval($_GET['cid']);
 //get problem score list
 $sql = <<<SQL
 SELECT
-	num, score 
+	cp.num, cp.score, p.problem_type, p.standard_length
 FROM
-	contest_problem 
+	contest_problem cp
+	INNER JOIN problem p ON p.problem_id = cp.problem_id
 WHERE
-	contest_id = $cid 
+	cp.contest_id = $cid
 ORDER BY
-	num
+	cp.num
 SQL;
 
 $problem_score = array();
+$prompt_problem = array();
+$prompt_standard_length = array();
 $res = $mysqli->query($sql);
 while($row = $res->fetch_array()) {
   $problem_score[$row['num']] = intval($row['score']);
+  $prompt_problem[$row['num']] = intval($row['problem_type']) === OJ_PROBLEM_TYPE_PROMPT;
+  $prompt_standard_length[$row['num']] = intval($row['standard_length']);
+}
+
+$prompt_lengths = array();
+$sql = "SELECT ps.solution_id, ps.prompt_length
+        FROM prompt_submission ps
+        INNER JOIN solution s ON s.solution_id=ps.solution_id
+        WHERE s.contest_id=$cid";
+$res = $mysqli->query($sql);
+if ($res) {
+    while($row = $res->fetch_array()) {
+        $prompt_lengths[intval($row['solution_id'])] = intval($row['prompt_length']);
+    }
+    $res->free();
 }
 
 $sql="SELECT user_id FROM contest_excluded_user WHERE contest_id=$cid";
@@ -227,14 +285,14 @@ $cls = $mysqli->real_escape_string($_GET['class']); // class
 if ($cls == "") {
     if (!$user_limit)
         $sql_u = "SELECT
-                  users.user_id,users.nick,solution.result,solution.num,solution.in_date,users.real_name,users.class,users.stu_id
+                  users.user_id,users.nick,solution.solution_id,solution.result,solution.pass_rate,solution.num,solution.in_date,users.real_name,users.class,users.stu_id
                 FROM
                   (select * from solution where solution.contest_id='$cid' and num>=0 ) solution
                   INNER join users
                   on users.user_id=solution.user_id
                 ORDER BY users.user_id,in_date";
     else $sql = "SELECT 
-              team.user_id,team.nick,solution.result,solution.num,solution.in_date,team.class,team.stu_id,team.real_name
+              team.user_id,team.nick,solution.solution_id,solution.result,solution.pass_rate,solution.num,solution.in_date,team.class,team.stu_id,team.real_name
             FROM
               (select * from solution where solution.contest_id='$cid' and num>=0 ) solution
               INNER JOIN (SELECT * FROM team WHERE contest_id='$cid') team
@@ -243,7 +301,7 @@ if ($cls == "") {
 } else if ($cls == "null") {
     if (!$user_limit)
         $sql_u = "SELECT
-                  users.user_id,users.nick,solution.result,solution.num,solution.in_date,users.real_name,users.class,users.stu_id
+                  users.user_id,users.nick,solution.solution_id,solution.result,solution.pass_rate,solution.num,solution.in_date,users.real_name,users.class,users.stu_id
                 FROM
                   (select * from solution where solution.contest_id='$cid' and num>=0 ) solution
                   INNER join users
@@ -251,7 +309,7 @@ if ($cls == "") {
                 WHERE users.class='null' or users.class is null
                 ORDER BY users.user_id,in_date";
     else $sql = "SELECT
-              team.user_id,team.nick,solution.result,solution.num,solution.in_date,team.class,team.stu_id,team.real_name
+              team.user_id,team.nick,solution.solution_id,solution.result,solution.pass_rate,solution.num,solution.in_date,team.class,team.stu_id,team.real_name
             FROM
               (select * from solution where solution.contest_id='$cid' and num>=0 ) solution
               INNER JOIN (SELECT * FROM team WHERE contest_id='$cid') team
@@ -261,7 +319,7 @@ if ($cls == "") {
 } else {
     if (!$user_limit)
         $sql_u = "SELECT
-                  users.user_id,users.nick,solution.result,solution.num,solution.in_date,users.real_name,users.class,users.stu_id
+                  users.user_id,users.nick,solution.solution_id,solution.result,solution.pass_rate,solution.num,solution.in_date,users.real_name,users.class,users.stu_id
                 FROM
                   (select * from solution where solution.contest_id='$cid' and num>=0 ) solution
                   INNER join users
@@ -269,7 +327,7 @@ if ($cls == "") {
                 WHERE users.class='$cls'
                 ORDER BY users.user_id,in_date";
     else $sql = "SELECT
-                team.user_id,team.nick,solution.result,solution.num,solution.in_date,team.class,team.stu_id,team.real_name
+                team.user_id,team.nick,solution.solution_id,solution.result,solution.pass_rate,solution.num,solution.in_date,team.class,team.stu_id,team.real_name
               FROM
                 (select * from solution where solution.contest_id='$cid' and num>=0 ) solution
                 INNER JOIN (SELECT * FROM team WHERE contest_id='$cid') team
@@ -328,7 +386,7 @@ if (isset($sql_u)) {
         if(!$unlock && $lock<strtotime($row['in_date']))
             $U[$user_cnt]->Add($row['num'],strtotime($row['in_date'])-$start_time,-1);//Unknown
         else
-            $U[$user_cnt]->Add($row['num'],strtotime($row['in_date'])-$start_time,intval($row['result']));
+            $U[$user_cnt]->Add($row['num'],strtotime($row['in_date'])-$start_time,intval($row['result']),intval($row['solution_id']),floatval($row['pass_rate']));
     }
 }
 else{
@@ -352,7 +410,7 @@ else{
         if(!$unlock && $lock<strtotime($row['in_date']))
             $U[$user_cnt]->Add($row['num'],strtotime($row['in_date'])-$start_time,-1);//Unknown
         else
-            $U[$user_cnt]->Add($row['num'],strtotime($row['in_date'])-$start_time,intval($row['result']));
+            $U[$user_cnt]->Add($row['num'],strtotime($row['in_date'])-$start_time,intval($row['result']),intval($row['solution_id']),floatval($row['pass_rate']));
     }
     $result->free();
 }
@@ -432,7 +490,10 @@ for($i=0;$i<$pid_cnt;$i++){
         for ($j=0;$j<$pid_cnt;$j++){
             echo "<td class='pcell'>";
             if(isset($U[$i])){
-                if (isset($U[$i]->p_ac_sec[$j])&&$U[$i]->p_ac_sec[$j]>0)
+                if (!empty($prompt_problem[$j]) && isset($U[$i]->p_prompt_score[$j])) {
+                    echo $U[$i]->p_prompt_score[$j];
+                }
+                else if (isset($U[$i]->p_ac_sec[$j])&&$U[$i]->p_ac_sec[$j]>0)
                     echo sec2str($U[$i]->p_ac_sec[$j]);
                 if (isset($U[$i]->p_wa_num[$j])&&$U[$i]->p_wa_num[$j]>0)
                     echo "(-".$U[$i]->p_wa_num[$j].")";

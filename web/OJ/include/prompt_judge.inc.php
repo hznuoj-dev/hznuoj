@@ -211,13 +211,13 @@ function extract_generated_code($content) {
         return array('ok' => false, 'code' => '', 'error' => 'Generated content is empty');
     }
 
-    if (preg_match('/```(?:python|py)?\s*([\s\S]*?)```/i', $text, $matches)) {
+    if (preg_match('/```[ \t]*(?:[a-zA-Z0-9_+#.\-]+)?[ \t]*\r?\n([\s\S]*?)```/', $text, $matches)) {
         $text = trim($matches[1]);
-    } else if (preg_match('/```[\s\S]*?\n([\s\S]*?)```/i', $text, $matches)) {
+    } else if (preg_match('/```([\s\S]*?)```/', $text, $matches)) {
         $text = trim($matches[1]);
     }
 
-    $text = preg_replace('/^\s*```(?:python|py)?\s*/i', '', $text);
+    $text = preg_replace('/^\s*```(?:[a-zA-Z0-9_+#.\-]+)?[ \t]*(?:\r?\n)?/', '', $text);
     $text = preg_replace('/\s*```\s*$/i', '', $text);
     $text = trim($text);
 
@@ -249,7 +249,7 @@ function extract_generated_code($content) {
     $text = trim(implode("\n", $lines));
 
     if ($text === '') {
-        return array('ok' => false, 'code' => '', 'error' => 'No valid Python code extracted');
+        return array('ok' => false, 'code' => '', 'error' => 'No valid generated code extracted');
     }
     return array('ok' => true, 'code' => $text, 'error' => '');
 }
@@ -291,27 +291,32 @@ function fetch_problem_for_prompt($problem_id) {
     return $row;
 }
 
-function build_prompt_judge_messages($problem_row, $student_prompt) {
+function build_prompt_judge_messages($problem_row, $student_prompt, $target_language) {
+    $target_language = trim((string)$target_language);
+    if ($target_language === '') {
+        $target_language = 'Python 3';
+    }
     $system_prompt = <<<PROMPT
 You are a competitive programming code generator.
-You must output Python 3 code only.
+You must output code compatible with {$target_language} only.
+Do not use language features or standard library APIs newer than the selected version.
 Do not output explanations.
 Do not output Markdown.
 Do not use fenced code blocks.
 The code must read from standard input and write to standard output.
 Do not access the network.
 Do not read or write files except standard input/output.
-Do not use os.system, subprocess, eval, or exec.
+Do not invoke shell commands, start child processes, or dynamically evaluate code.
 You must follow the student's prompt as the only task specification.
 Do not assume any hidden problem statement.
-If the student's prompt is ambiguous, write your best-guess complete Python 3 program based only on the prompt text.
+If the student's prompt is ambiguous, write your best-guess complete {$target_language} program based only on the prompt text.
 PROMPT;
 
     $user_prompt = <<<PROMPT
 Student prompt:
 {$student_prompt}
 
-Generate a complete Python 3 program that follows the student prompt.
+Generate a complete {$target_language} program that follows the student prompt.
 Output code only. No explanation.
 PROMPT;
 
@@ -733,7 +738,7 @@ function check_generated_code_safety($code) {
         return array('ok' => false, 'error' => 'Generated code is empty.');
     }
 
-    // Dangerous Python operations
+    // Dangerous process, filesystem and network operations across supported languages.
     $dangerous_patterns = array(
         '/os\.system\s*\(/'          => 'os.system() call',
         '/subprocess\./'             => 'subprocess module',
@@ -751,6 +756,12 @@ function check_generated_code_safety($code) {
         '/os\.unlink\s*\(/'          => 'file deletion',
         '/os\.chmod\s*\(/'           => 'permission change',
         '/ctypes\./'                 => 'ctypes foreign function calls',
+        '/\bsystem\s*\(/'           => 'system() call',
+        '/\bpopen\s*\(/'            => 'popen() call',
+        '/Runtime\.getRuntime\s*\(\s*\)\.exec/' => 'Java Runtime.exec() call',
+        '/\bProcessBuilder\s*\(/'   => 'Java ProcessBuilder',
+        '/child_process/'             => 'Node.js child_process module',
+        '/\bshell_exec\s*\(/'      => 'PHP shell_exec() call',
     );
 
     foreach ($dangerous_patterns as $pattern => $label) {

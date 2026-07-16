@@ -305,6 +305,25 @@ if ($problem_type === OJ_PROBLEM_TYPE_PROMPT) {
         render_submit_error("Prompt can not be empty!");
     }
 
+    $language = isset($_POST['language']) ? intval($_POST['language']) : -1;
+    if ($language < 0 || !isset($language_name[$language]) || !isset($language_ext[$language])) {
+        render_submit_error("Please select a valid language and version.");
+    }
+    $prompt_langmask = intval($OJ_LANGMASK);
+    if ($cid !== null) {
+        $langmask_res = $mysqli->query("SELECT langmask FROM contest WHERE contest_id=".intval($cid)." LIMIT 1");
+        if (!$langmask_res || $langmask_res->num_rows !== 1) {
+            if ($langmask_res) $langmask_res->free();
+            render_submit_error("Contest language settings are unavailable.");
+        }
+        $prompt_langmask = intval($langmask_res->fetch_array()[0]);
+        $langmask_res->free();
+    }
+    if (!(($prompt_langmask) & (1 << $language))) {
+        render_submit_error("The selected language is disabled for this submission.");
+    }
+    $target_language = $language_name[$language];
+
     $normalized = normalize_prompt_and_get_length($prompt);
     $normalized_prompt = $normalized['normalized_prompt'];
     $prompt_length = intval($normalized['normalized_length']);
@@ -397,7 +416,7 @@ if ($problem_type === OJ_PROBLEM_TYPE_PROMPT) {
     if ($quota_lock_acquired) release_quota_lock();
     release_prompt_submit_lock($user_id);
 
-    $messages = build_prompt_judge_messages($problem_row, $normalized_prompt);
+    $messages = build_prompt_judge_messages($problem_row, $normalized_prompt, $target_language);
     $deepseek_resp = deepseek_chat_completion($messages);
     if (!$deepseek_resp['ok']) {
         update_prompt_submission_or_fail($prompt_submission_id, array(
@@ -430,18 +449,6 @@ if ($problem_type === OJ_PROBLEM_TYPE_PROMPT) {
             $msg .= "<br>Error: " . htmlentities($extract['error'], ENT_QUOTES, "UTF-8");
         }
         render_submit_error($msg);
-    }
-
-    $language = get_python3_language_id();
-    if (!(($OJ_LANGMASK) & (1 << $language))) {
-        update_prompt_submission_or_fail($prompt_submission_id, array(
-            'generated_code' => null,
-            'deepseek_status' => 'FAILED',
-            'deepseek_error' => 'Python 3 is disabled by OJ_LANGMASK',
-            'model_name' => $deepseek_resp['model'],
-            'score' => 0,
-        ));
-        render_submit_error("Python 3 language is disabled by server config.");
     }
 
     $generated_code = $extract['code'];
