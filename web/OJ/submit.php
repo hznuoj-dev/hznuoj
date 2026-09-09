@@ -11,7 +11,6 @@ require_once("include/db_info.inc.php");
 require_once("include/const.inc.php");
 require_once("include/my_func.inc.php");
 require_once("include/prompt_judge.inc.php");
-require_once("include/deepseek_client.php");
 
 function render_submit_error($message) {
     // This function renders a template from function scope.
@@ -66,6 +65,7 @@ function check_prompt_submit_cooldown($user_id) {
     $sql = "SELECT `created_at` FROM `prompt_submission`
             WHERE `user_id`='$user_id'
               AND `created_at`>'$since'
+              AND `deepseek_status` <> 'FAILED'
             ORDER BY `created_at` DESC
             LIMIT 1";
     $res = $mysqli->query($sql);
@@ -145,9 +145,37 @@ function insert_solution_with_source($problem_id, $user_id, $language, $ip, $cod
     }
 }
 
-function update_prompt_submission_or_fail($prompt_submission_id, $data) {
-    if (!prompt_submission_update($prompt_submission_id, $data)) {
-        render_submit_error("Prompt submission update failed, please contact administrator.");
+function insert_prompt_placeholder_solution($problem_id, $user_id, $language, $ip, $code_length, $source, $contest_id = null, $num = null, $prompt_submission_id = 0) {
+    global $mysqli;
+    $mysqli->begin_transaction();
+    try {
+        // result=2 (Compiling) is used as the "AI generating" placeholder state,
+        // so mini_judged does not judge the placeholder source (it only reclaims
+        // stale Compiling rows after 10 minutes).
+        if ($contest_id === null || $num === null) {
+            $sql = "INSERT INTO solution(problem_id,user_id,in_date,language,ip,code_length,result,judgetime)
+            VALUES('$problem_id','$user_id',NOW(),'$language','$ip','$code_length',2,NOW())";
+        } else {
+            $sql = "INSERT INTO solution(problem_id,user_id,in_date,language,ip,code_length,contest_id,num,result,judgetime)
+            VALUES('$problem_id','$user_id',NOW(),'$language','$ip','$code_length','$contest_id','$num',2,NOW())";
+        }
+        $mysqli->query($sql);
+        $insert_id = $mysqli->insert_id;
+        if (!$insert_id) {
+            $mysqli->rollback();
+            return 0;
+        }
+        $sql = "INSERT INTO `source_code`(`solution_id`,`source`)VALUES('$insert_id','$source')";
+        $mysqli->query($sql);
+        if ($prompt_submission_id > 0) {
+            $mysqli->query("UPDATE prompt_submission SET solution_id=$insert_id WHERE id=" . intval($prompt_submission_id));
+        }
+        $mysqli->commit();
+        return intval($insert_id);
+    } catch (Throwable $e) {
+        $mysqli->rollback();
+        error_log('[submit] insert_prompt_placeholder_solution failed: ' . $e->getMessage());
+        return 0;
     }
 }
 
@@ -322,7 +350,6 @@ if ($problem_type === OJ_PROBLEM_TYPE_PROMPT) {
     if (!(($prompt_langmask) & (1 << $language))) {
         render_submit_error("The selected language is disabled for this submission.");
     }
-    $target_language = $language_name[$language];
 
     $normalized = normalize_prompt_and_get_length($prompt);
     $normalized_prompt = $normalized['normalized_prompt'];
@@ -416,104 +443,22 @@ if ($problem_type === OJ_PROBLEM_TYPE_PROMPT) {
     if ($quota_lock_acquired) release_quota_lock();
     release_prompt_submit_lock($user_id);
 
-    $messages = build_prompt_judge_messages($problem_row, $normalized_prompt, $target_language);
-    $deepseek_resp = deepseek_chat_completion($messages);
-    if (!$deepseek_resp['ok']) {
-        update_prompt_submission_or_fail($prompt_submission_id, array(
-            'generated_code' => null,
-            'deepseek_status' => 'FAILED',
-            'deepseek_error' => $deepseek_resp['error'],
-            'model_name' => $deepseek_resp['model'],
-            'score' => 0,
-        ));
-
-        $msg = "DeepSeek code generation failed. Please try again later.";
-        if (HAS_PRI("enter_admin_page")) {
-            $msg .= "<br>Error: " . htmlentities($deepseek_resp['error'], ENT_QUOTES, "UTF-8");
-        }
-        render_submit_error($msg);
-    }
-
-    $extract = extract_generated_code($deepseek_resp['content']);
-    if (!$extract['ok']) {
-        update_prompt_submission_or_fail($prompt_submission_id, array(
-            'generated_code' => null,
-            'deepseek_status' => 'FAILED',
-            'deepseek_error' => $extract['error'],
-            'model_name' => $deepseek_resp['model'],
-            'score' => 0,
-        ));
-
-        $msg = "DeepSeek code generation failed. Please try again later.";
-        if (HAS_PRI("enter_admin_page")) {
-            $msg .= "<br>Error: " . htmlentities($extract['error'], ENT_QUOTES, "UTF-8");
-        }
-        render_submit_error($msg);
-    }
-
-    $generated_code = $extract['code'];
-
-    // Check generated code for dangerous or sensitive content
-    $safety_check = check_generated_code_safety($generated_code);
-    if (!$safety_check['ok']) {
-        update_prompt_submission_or_fail($prompt_submission_id, array(
-            'generated_code' => $generated_code,
-            'deepseek_status' => 'FAILED',
-            'deepseek_error' => $safety_check['error'],
-            'model_name' => $deepseek_resp['model'],
-            'score' => 0,
-        ));
-        $msg = "Generated code rejected by safety check.";
-        if (HAS_PRI("enter_admin_page")) {
-            $msg .= "<br>Reason: " . htmlentities($safety_check['error'], ENT_QUOTES, "UTF-8");
-        }
-        render_submit_error($msg);
-    }
-
-    $source = build_source_for_submit($id, $language, $generated_code);
-    $len = strlen($source);
-    if ($len < 1) {
-        update_prompt_submission_or_fail($prompt_submission_id, array(
-            'generated_code' => $generated_code,
-            'deepseek_status' => 'FAILED',
-            'deepseek_error' => 'Generated code too short',
-            'model_name' => $deepseek_resp['model'],
-            'score' => 0,
-        ));
-        render_submit_error("Generated code too short!");
-    }
-    if ($len > 131072) {
-        update_prompt_submission_or_fail($prompt_submission_id, array(
-            'generated_code' => $generated_code,
-            'deepseek_status' => 'FAILED',
-            'deepseek_error' => 'Generated code too long',
-            'model_name' => $deepseek_resp['model'],
-            'score' => 0,
-        ));
-        render_submit_error("Generated code too long!");
-    }
+    // Insert a placeholder solution immediately so the submission shows up on
+    // the status page right away; the background prompt_generated daemon calls
+    // DeepSeek, writes the generated code, then hands it to mini_judged.
+    $placeholder_source = "/* Prompt submitted, AI is generating the code... */\n";
+    $len = strlen($placeholder_source);
     setcookie('lastlang', $language, time()+360000);
 
-    $insert_id = insert_solution_with_source($id, $user_id, $language, $ip, $len, $source, $cid, $pid);
+    $insert_id = insert_prompt_placeholder_solution($id, $user_id, $language, $ip, $len, $placeholder_source, $cid, $pid, $prompt_submission_id);
     if (!$insert_id) {
-        update_prompt_submission_or_fail($prompt_submission_id, array(
-            'generated_code' => $generated_code,
+        prompt_submission_update($prompt_submission_id, array(
             'deepseek_status' => 'FAILED',
             'deepseek_error' => 'Submit insert failed',
-            'model_name' => $deepseek_resp['model'],
             'score' => 0,
         ));
         render_submit_error("Submit failed, please retry.");
     }
-
-    update_prompt_submission_or_fail($prompt_submission_id, array(
-        'solution_id' => $insert_id,
-        'generated_code' => $generated_code,
-        'deepseek_status' => 'SUCCESS',
-        'deepseek_error' => null,
-        'model_name' => $deepseek_resp['model'],
-        'score' => 0,
-    ));
 
     clear_status_cache($cid);
     redirect_after_submit($cid);

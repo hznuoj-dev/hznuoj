@@ -1,0 +1,175 @@
+#!/usr/bin/env php
+<?php
+
+$_SERVER['DOCUMENT_ROOT'] = '/var/www/web';
+require_once('/var/www/web/OJ/include/static.php');
+require_once('/var/www/web/OJ/include/prompt_judge.inc.php');
+require_once('/var/www/web/OJ/include/deepseek_client.php');
+
+const RESULT_PENDING = 0;
+const RESULT_COMPILE_ERROR = 11;
+
+$pollSeconds = intval(getenv('PROMPT_GENERATED_POLL_SECONDS') ?: '2');
+
+function db_connect() {
+    global $DB_HOST, $DB_USER, $DB_PASS, $DB_NAME;
+    $mysqli = new mysqli($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
+    if ($mysqli->connect_errno) {
+        throw new RuntimeException('DB connect failed: ' . $mysqli->connect_error);
+    }
+    $mysqli->set_charset('utf8');
+    $mysqli->query("SET time_zone = '+8:00'");
+    return $mysqli;
+}
+
+function language_name_for_ai($language) {
+    switch (intval($language)) {
+        case 0: return 'C (GCC 5.4.0)';
+        case 13: return 'C11 (Clang 11.1.0)';
+        case 1: return 'C++11 (GCC 11.1.0)';
+        case 14: return 'C++11 (Clang 11.1.0)';
+        case 19: return 'C++14 (GCC 11.1.0)';
+        case 20: return 'C++17 (GCC 11.1.0)';
+        case 21: return 'C++20 (GCC 11.1.0)';
+        case 5: return 'Bash';
+        case 7: return 'PHP (8.0.11)';
+        case 18: return 'Python (3.9.7)';
+        default: return '';
+    }
+}
+
+function language_ext_for_ai($language) {
+    switch (intval($language)) {
+        case 0: case 13: return 'c';
+        case 1: case 14: case 19: case 20: case 21: return 'cc';
+        case 5: return 'sh';
+        case 7: return 'php';
+        case 18: return 'py';
+        default: return '';
+    }
+}
+
+function build_source_for_generated_code($mysqli, $problem_id, $language, $source_raw) {
+    global $OJ_DATA, $OJ_APPENDCODE;
+    $source_raw = preg_replace("/(\r\n)/", "\n", $source_raw);
+    $source = $mysqli->real_escape_string($source_raw);
+
+    $ext = language_ext_for_ai($language);
+    if ($ext === '') {
+        return $source;
+    }
+
+    $prepend_file = "$OJ_DATA/$problem_id/prepend.$ext";
+    if (isset($OJ_APPENDCODE) && $OJ_APPENDCODE && file_exists($prepend_file)) {
+        $source = $mysqli->real_escape_string(file_get_contents($prepend_file) . "\n") . $source;
+    }
+
+    $append_file = "$OJ_DATA/$problem_id/append.$ext";
+    if (isset($OJ_APPENDCODE) && $OJ_APPENDCODE && file_exists($append_file)) {
+        $source .= $mysqli->real_escape_string("\n" . file_get_contents($append_file));
+    }
+    return $source;
+}
+
+function fail_generation($mysqli, $prompt_submission_id, $solution_id, $error, $model_name, $generated_code) {
+    prompt_submission_update($prompt_submission_id, array(
+        'generated_code' => $generated_code,
+        'deepseek_status' => 'FAILED',
+        'deepseek_error' => $error,
+        'model_name' => $model_name,
+        'score' => 0,
+    ));
+
+    $solution_id = intval($solution_id);
+    $mysqli->query("UPDATE solution SET result=" . RESULT_COMPILE_ERROR . ", time=0, memory=0, pass_rate=0, judgetime=NOW() WHERE solution_id=$solution_id");
+
+    $msg = $mysqli->real_escape_string('AI code generation failed: ' . $error);
+    $mysqli->query("REPLACE INTO compileinfo (solution_id, error) VALUES ($solution_id, '$msg')");
+}
+
+while (true) {
+    try {
+        $GLOBALS['mysqli'] = db_connect();
+        $mysqli = $GLOBALS['mysqli'];
+
+        $sql = "SELECT ps.id, ps.solution_id, ps.problem_id, ps.prompt, s.language
+                FROM prompt_submission ps
+                JOIN solution s ON s.solution_id = ps.solution_id
+                WHERE ps.deepseek_status = 'PENDING'
+                   OR (ps.deepseek_status = 'GENERATING' AND ps.updated_at < DATE_SUB(NOW(), INTERVAL 15 MINUTE))
+                ORDER BY ps.id ASC
+                LIMIT 1";
+        $res = $mysqli->query($sql);
+        $row = $res ? $res->fetch_assoc() : null;
+        if ($res) {
+            $res->free();
+        }
+        if (!$row) {
+            $mysqli->close();
+            sleep($pollSeconds);
+            continue;
+        }
+
+        $prompt_submission_id = intval($row['id']);
+        $solution_id = intval($row['solution_id']);
+        $claim = "UPDATE prompt_submission SET deepseek_status='GENERATING' WHERE id=$prompt_submission_id AND deepseek_status IN ('PENDING','GENERATING')";
+        $mysqli->query($claim);
+        if ($mysqli->affected_rows === 0) {
+            $mysqli->close();
+            continue;
+        }
+
+        $problem_row = fetch_problem_for_prompt(intval($row['problem_id']));
+        if (!$problem_row) {
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, 'Problem not found', '', null);
+            $mysqli->close();
+            continue;
+        }
+        $target_language = language_name_for_ai(intval($row['language']));
+        $messages = build_prompt_judge_messages($problem_row, $row['prompt'], $target_language);
+
+        $resp = deepseek_chat_completion($messages);
+        if (!$resp['ok']) {
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, $resp['error'], $resp['model'], null);
+            $mysqli->close();
+            continue;
+        }
+
+        $extract = extract_generated_code($resp['content']);
+        if (!$extract['ok']) {
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, $extract['error'], $resp['model'], null);
+            $mysqli->close();
+            continue;
+        }
+
+        $generated_code = $extract['code'];
+        $safety = check_generated_code_safety($generated_code);
+        if (!$safety['ok']) {
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, $safety['error'], $resp['model'], $generated_code);
+            $mysqli->close();
+            continue;
+        }
+
+        $source = build_source_for_generated_code($mysqli, intval($row['problem_id']), intval($row['language']), $generated_code);
+        $len = strlen($source);
+        if ($len < 1 || $len > 131072) {
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, 'Generated code length out of range', $resp['model'], $generated_code);
+            $mysqli->close();
+            continue;
+        }
+
+        $mysqli->query("UPDATE source_code SET source='$source' WHERE solution_id=$solution_id");
+        $mysqli->query("UPDATE solution SET result=" . RESULT_PENDING . ", code_length=$len WHERE solution_id=$solution_id");
+        prompt_submission_update($prompt_submission_id, array(
+            'generated_code' => $generated_code,
+            'deepseek_status' => 'SUCCESS',
+            'deepseek_error' => null,
+            'model_name' => $resp['model'],
+            'score' => 0,
+        ));
+        $mysqli->close();
+    } catch (Throwable $e) {
+        error_log('[prompt_generated pid=' . getmypid() . '] ' . $e->getMessage());
+    }
+    sleep($pollSeconds);
+}

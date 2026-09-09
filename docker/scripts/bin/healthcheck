@@ -20,6 +20,13 @@ else
     ret=1
 fi
 
+if pgrep -f 'prompt_generated' >/dev/null 2>&1; then
+    printf "prompt_generated ok | "
+else
+    printf "prompt_generated dead | "
+    ret=1
+fi
+
 BASEURL="http://localhost/OJ"
 if curl --silent --fail "$BASEURL/" >/dev/null; then
     printf "http ok"

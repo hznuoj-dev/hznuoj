@@ -114,7 +114,11 @@ function deepseek_chat_completion($messages) {
     ));
     curl_setopt($ch, CURLOPT_POSTFIELDS, $json_body);
     curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+    $timeout_seconds = intval(getenv('DEEPSEEK_TIMEOUT_SECONDS') ?: '300');
+    if ($timeout_seconds <= 0) {
+        $timeout_seconds = 300;
+    }
+    curl_setopt($ch, CURLOPT_TIMEOUT, $timeout_seconds);
     // Local development environments may have incomplete CA trust chains.
     // Keep strict verification by default, but allow opt-out explicitly.
     $env_insecure = getenv('DEEPSEEK_INSECURE_SSL');
