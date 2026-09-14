@@ -95,7 +95,9 @@
       cursor: pointer;
     }
     .nick{
-      /*max-width: 900px;*/
+      /* 下方 JS 会把 width 设成容器剩余的全部宽度，题目少时该栏会被撑得极宽。
+         max-width 的优先级高于 inline width，在此封顶。 */
+      max-width: 300px;
       width: 200px;
       min-width: 120px;
       height: 30px;
@@ -126,16 +128,23 @@
     .ac-time{
       font-size: 12px;
     }
+    /* .am-table 自带 width:100%，会把表格强行撑满容器。
+       表格的 width:auto 不会收缩（规范规定块级表格不小于包含块宽度），
+       fit-content 又被 Chrome 忽略，只有 max-content 有效。 */
+    #rank_table{
+      width: max-content;
+      max-width: 100%;
+    }
   </style>
   <table class="am-table" style='font-size:13px;' id="rank_table">
     <thead align="center" style="height: 30px;">
       <td style="width: 1%;" id="rank">Rank</td>
       <?php if($real_name_mode):?>
         <td style="width: 1%;" id="user">Stu. ID</td>
-        <td style="width: 80%;" id="nick">Name</td>
+        <td id="nick">Name</td>
       <?php else: ?>
         <td style="width: 1%;" id="user">User</td>
-        <td style="width: 80%;" id="nick">Nick</td>
+        <td id="nick">Nick</td>
       <?php endif; ?>
       <td style="width: 1%;" id="solved">Score</td>
       <td style="width: 1%;" id="solved">Solved</td>
