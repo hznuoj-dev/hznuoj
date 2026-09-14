@@ -346,7 +346,7 @@ function get_order($group_name){
     }
     return $ans;
 }
-function get_group($uid){
+function get_group($uid=""){
     global $mysqli;
     if($uid=="")$uid=$_SESSION['user_id'];
     $sql="SELECT rightstr FROM privilege WHERE user_id='$uid'";
