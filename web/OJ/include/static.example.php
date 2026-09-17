@@ -63,4 +63,10 @@
   static $SMTP_SERVER_PORT = 25;
   static $SMTP_USER = "";
   static $SMTP_PASS = "";
+
+  /* DeepSeek AI configuration (fallback when env vars not set) */
+  static $DEEPSEEK_API_KEY = "sk-37484f11ecfc4c2cb57e94c417f8583a";
+  static $DEEPSEEK_BASE_URL = "https://api.deepseek.com";
+  static $DEEPSEEK_MODEL = "deepseek-v4-flash";
+  static $DEEPSEEK_MOCK = "0";
 ?>

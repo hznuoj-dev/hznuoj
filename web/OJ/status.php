@@ -307,8 +307,8 @@ is_numeric($row['contest_id']) && HAS_PRI("see_source_in_contest") ||
 ) { // 可以查看代码的情况
     $view_status[$i][6]= "<a target='_blank' href=showsource.php?id=".$row['solution_id'].">".$language_name[$row['language']]."</a>";
     if($row["problem_id"]>0){
-        if (isset($cid)) {
-            $view_status[$i][6].= "/<a target='_blank' href=\"submitpage.php?cid=".$cid."&pid=".$row['num']."&sid=".$row['solution_id']."\">Edit</a>";
+        if (is_numeric($row['contest_id']) && $row['num'] >= 0) {
+            $view_status[$i][6].= "/<a target='_blank' href=\"submitpage.php?cid=".$row['contest_id']."&pid=".$row['num']."&sid=".$row['solution_id']."\">Edit</a>";
         }else{
             $view_status[$i][6].= "/<a target='_blank' href=\"submitpage.php?id=".$row['problem_id']."&sid=".$row['solution_id']."\">Edit</a>";
         }

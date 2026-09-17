@@ -4,15 +4,13 @@
 * by yybird
 * @2016.06.27
 **/
-?>
-
-<?php
 $cache_time = 1;
 $OJ_CACHE_SHARE = false;
 require_once('./include/cache_start.php');
 require_once('./include/db_info.inc.php');
 require_once('./include/const.inc.php');
 require_once("./include/my_func.inc.php");
+require_once("./include/prompt_judge.inc.php");
 require_once('./include/setlang.php');
 $view_title = $MSG_SUBMIT;
 
@@ -65,7 +63,24 @@ SQL;
 }
 /* 判断该用户是否有查看该题目权限 end */
 
-$sample_sql="select sample_input,sample_output,problem_id from problem where problem_id = $id";
+$problem_has_type = problem_table_has_column('problem_type');
+$problem_has_standard_length = problem_table_has_column('standard_length');
+$problem_has_prompt_submit_limit = problem_table_has_column('prompt_submit_limit');
+$problem_has_prompt_token_limit = problem_table_has_column('prompt_token_limit');
+$sample_fields = "sample_input,sample_output,problem_id";
+if ($problem_has_type) {
+    $sample_fields .= ",problem_type";
+}
+if ($problem_has_standard_length) {
+    $sample_fields .= ",standard_length";
+}
+if ($problem_has_prompt_submit_limit) {
+    $sample_fields .= ",prompt_submit_limit";
+}
+if ($problem_has_prompt_token_limit) {
+    $sample_fields .= ",prompt_token_limit";
+}
+$sample_sql="select ".$sample_fields." from problem where problem_id = $id";
 
 } else if (isset($_GET['cid']) && isset($_GET['pid'])) { // 如果提交的是比赛中的题目
 
@@ -97,7 +112,24 @@ if ($error_flag) {
 }
 /* 判断是否有错误 end */
 
-$sample_sql="select sample_input,sample_output,problem_id from problem where problem_id in (select problem_id from contest_problem where contest_id=$cid and num=$pid)";
+$problem_has_type = isset($problem_has_type) ? $problem_has_type : problem_table_has_column('problem_type');
+$problem_has_standard_length = isset($problem_has_standard_length) ? $problem_has_standard_length : problem_table_has_column('standard_length');
+$problem_has_prompt_submit_limit = isset($problem_has_prompt_submit_limit) ? $problem_has_prompt_submit_limit : problem_table_has_column('prompt_submit_limit');
+$problem_has_prompt_token_limit = isset($problem_has_prompt_token_limit) ? $problem_has_prompt_token_limit : problem_table_has_column('prompt_token_limit');
+$sample_fields = "sample_input,sample_output,problem_id";
+if ($problem_has_type) {
+    $sample_fields .= ",problem_type";
+}
+if ($problem_has_standard_length) {
+    $sample_fields .= ",standard_length";
+}
+if ($problem_has_prompt_submit_limit) {
+    $sample_fields .= ",prompt_submit_limit";
+}
+if ($problem_has_prompt_token_limit) {
+    $sample_fields .= ",prompt_token_limit";
+}
+$sample_sql="select ".$sample_fields." from problem where problem_id in (select problem_id from contest_problem where contest_id=$cid and num=$pid)";
 
 } else {
     $view_errors=  "<h2>No Such Problem!</h2>";
@@ -106,20 +138,39 @@ $sample_sql="select sample_input,sample_output,problem_id from problem where pro
 }
 
 $view_src="";
+$view_prompt="";
+$selected_language=null;
+$problem_type=0;
+$prompt_standard_length = 200;
+$prompt_submit_limit = 0;
+$prompt_token_limit = 0;
 if(isset($_GET['sid'])){
     $sid=intval($_GET['sid']);
     $ok = canSeeSource($sid);
     if ($ok==true){
-        $sql="SELECT `source` FROM `source_code` WHERE `solution_id`='".$sid."'";
+        $sql="SELECT sc.`source`, s.`language`
+              FROM `source_code` sc
+              INNER JOIN `solution` s ON s.`solution_id`=sc.`solution_id`
+              WHERE sc.`solution_id`='".$sid."'";
         $result=$mysqli->query($sql);
         $row=$result->fetch_object();
-        if($row)
+        if($row) {
             $view_src=$row->source;
+            $selected_language=intval($row->language);
+        }
         $result->free();
+
+        $prompt_submission = prompt_submission_get_by_solution_id($sid);
+        if ($prompt_submission) {
+            $is_owner = strtolower($prompt_submission['user_id']) === strtolower($_SESSION['user_id']);
+            if ($is_owner || HAS_PRI("enter_admin_page")) {
+                $view_prompt = $prompt_submission['prompt'];
+            }
+        }
     }
 
 }
-$problem_id=$id;
+$problem_id=isset($id)?$id:0;
 $view_sample_input="1 2";
 $view_sample_output="3";
 if(isset($sample_sql)){
@@ -129,6 +180,22 @@ if(isset($sample_sql)){
     $view_sample_input=$row[0];
     $view_sample_output=$row[1];
     $problem_id=$row[2];
+    $col = 3;
+    if (!empty($problem_has_type) && isset($row[$col])) {
+        $problem_type=intval($row[$col]);
+        $col++;
+    }
+    if (!empty($problem_has_standard_length) && isset($row[$col]) && intval($row[$col]) > 0) {
+        $prompt_standard_length = intval($row[$col]);
+    }
+    $col++;
+    if (!empty($problem_has_prompt_submit_limit) && isset($row[$col])) {
+        $prompt_submit_limit = intval($row[$col]);
+    }
+    $col++;
+    if (!empty($problem_has_prompt_token_limit) && isset($row[$col])) {
+        $prompt_token_limit = intval($row[$col]);
+    }
     $result->free();
 }
 
