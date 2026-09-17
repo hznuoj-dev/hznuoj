@@ -98,12 +98,16 @@ function update_prompt_score($mysqli, $solutionId, $result, $passRate) {
     $mysqli->query("UPDATE prompt_submission SET score = $score WHERE id = $id");
 }
 
-function run_command($command, $stdin, $cwd, $timeoutSeconds) {
+function run_command($command, $stdin, $cwd, $timeoutSeconds, $dropPrivileges = false) {
     $descriptorSpec = array(
         0 => array('pipe', 'r'),
         1 => array('pipe', 'w'),
         2 => array('pipe', 'w'),
     );
+    if ($dropPrivileges) {
+        // Compiling and running submitted code must never happen as root.
+        $command = 'setpriv --reuid=nobody --regid=nogroup --clear-groups ' . $command;
+    }
     $start = microtime(true);
     $process = proc_open('timeout ' . intval($timeoutSeconds) . 's ' . $command, $descriptorSpec, $pipes, $cwd);
     if (!is_resource($process)) {
@@ -208,6 +212,7 @@ function judge_one($mysqli, $row) {
         run_command('rm -rf ' . escapeshellarg($workDir), '', '/tmp', 5);
     }
     mkdir($workDir, 0777, true);
+    @chmod($workDir, 0777);
 
     $cmd = build_command($language, $workDir, $sourceRow['source']);
     if ($cmd === null) {
@@ -216,7 +221,7 @@ function judge_one($mysqli, $row) {
     }
 
     if ($cmd['compile_required']) {
-        $compile = run_command($cmd['compile'], '', $workDir, 20);
+        $compile = run_command($cmd['compile'], '', $workDir, 20, true);
         if ($compile['code'] !== 0) {
             finish_solution($mysqli, $solutionId, RESULT_COMPILE_ERROR, 0, 0, 0, null, $compile['stderr'] . $compile['stdout']);
             return;
@@ -238,7 +243,7 @@ function judge_one($mysqli, $row) {
     foreach ($pairs as $index => $pair) {
         $input = file_get_contents($pair[0]);
         $expected = file_get_contents($pair[1]);
-        $run = run_command($cmd['run'], $input, $workDir, $timeLimit + 1);
+        $run = run_command($cmd['run'], $input, $workDir, $timeLimit + 1, true);
         $maxTime = max($maxTime, $run['time_ms']);
 
         if ($run['code'] === 124) {
@@ -277,7 +282,7 @@ $loopCount = 0;
 while (true) {
     try {
         $mysqli = db_connect();
-        // Periodic data cleanup (every ~100 loops ≈ every 3-4 minutes)
+        // Periodic data cleanup (every ~100 loops ~ every 3-4 minutes)
         $loopCount++;
         if ($loopCount % 100 === 0) {
             $mysqli->query("DELETE FROM hit_log WHERE time < DATE_SUB(NOW(), INTERVAL 30 DAY)");

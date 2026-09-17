@@ -9,7 +9,9 @@ if [ -x /scripts/bin/prompt_generated ]; then
         workers=1
     fi
 
-    running=$(pgrep -f -c '/scripts/bin/prompt_generated' || true)
+    # Count only real daemons: the cmdline is "php /scripts/bin/prompt_generated",
+    # an unanchored pattern would also count any shell that mentions the path.
+    running=$(pgrep -f -c '^([^ ]*/)?php /scripts/bin/prompt_generated$' || true)
     case "$running" in
         ''|*[!0-9]*) running=0 ;;
     esac

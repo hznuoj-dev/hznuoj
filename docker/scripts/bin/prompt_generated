@@ -71,7 +71,7 @@ function build_source_for_generated_code($mysqli, $problem_id, $language, $sourc
     return $source;
 }
 
-function fail_generation($mysqli, $prompt_submission_id, $solution_id, $error, $model_name, $generated_code) {
+function fail_generation($mysqli, $prompt_submission_id, $solution_id, $error, $model_name, $generated_code, $reason = 'INTERNAL') {
     prompt_submission_update($prompt_submission_id, array(
         'generated_code' => $generated_code,
         'deepseek_status' => 'FAILED',
@@ -83,7 +83,18 @@ function fail_generation($mysqli, $prompt_submission_id, $solution_id, $error, $
     $solution_id = intval($solution_id);
     $mysqli->query("UPDATE solution SET result=" . RESULT_COMPILE_ERROR . ", time=0, memory=0, pass_rate=0, judgetime=NOW() WHERE solution_id=$solution_id");
 
-    $msg = $mysqli->real_escape_string('AI code generation failed: ' . $error);
+    // Students only see a generic message; the detail stays in prompt_submission
+    // (admin view) and in the daemon log.
+    $public_messages = array(
+        'SAFETY' => 'The generated code did not pass the safety check. Please adjust your prompt and try again.',
+        'SERVICE' => 'The AI generation service is temporarily unavailable. Please try again later.',
+        'INTERNAL' => 'Code generation failed. Please try again later.',
+    );
+    $public = isset($public_messages[$reason]) ? $public_messages[$reason] : $public_messages['INTERNAL'];
+
+    error_log('[prompt_generated pid=' . getmypid() . '] solution ' . $solution_id . ' reason=' . $reason . ' detail: ' . $error);
+
+    $msg = $mysqli->real_escape_string('AI code generation failed: ' . $public . ' [' . $reason . ']');
     $mysqli->query("REPLACE INTO compileinfo (solution_id, error) VALUES ($solution_id, '$msg')");
 }
 
@@ -121,7 +132,7 @@ while (true) {
 
         $problem_row = fetch_problem_for_prompt(intval($row['problem_id']));
         if (!$problem_row) {
-            fail_generation($mysqli, $prompt_submission_id, $solution_id, 'Problem not found', '', null);
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, 'Problem not found', '', null, 'INTERNAL');
             $mysqli->close();
             continue;
         }
@@ -130,22 +141,25 @@ while (true) {
 
         $resp = deepseek_chat_completion($messages);
         if (!$resp['ok']) {
-            fail_generation($mysqli, $prompt_submission_id, $solution_id, $resp['error'], $resp['model'], null);
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, $resp['error'], $resp['model'], null, 'SERVICE');
             $mysqli->close();
             continue;
         }
 
         $extract = extract_generated_code($resp['content']);
         if (!$extract['ok']) {
-            fail_generation($mysqli, $prompt_submission_id, $solution_id, $extract['error'], $resp['model'], null);
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, $extract['error'], $resp['model'], null, 'INTERNAL');
             $mysqli->close();
             continue;
         }
 
         $generated_code = $extract['code'];
-        $safety = check_generated_code_safety($generated_code);
+        if (!empty($extract['truncated'])) {
+            error_log('[prompt_generated pid=' . getmypid() . '] dropped extra program(s) from generated code (solution ' . $solution_id . ')');
+        }
+        $safety = check_generated_code_safety($generated_code, intval($row['language']));
         if (!$safety['ok']) {
-            fail_generation($mysqli, $prompt_submission_id, $solution_id, $safety['error'], $resp['model'], $generated_code);
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, $safety['error'], $resp['model'], $generated_code, 'SAFETY');
             $mysqli->close();
             continue;
         }
@@ -153,7 +167,7 @@ while (true) {
         $source = build_source_for_generated_code($mysqli, intval($row['problem_id']), intval($row['language']), $generated_code);
         $len = strlen($source);
         if ($len < 1 || $len > 131072) {
-            fail_generation($mysqli, $prompt_submission_id, $solution_id, 'Generated code length out of range', $resp['model'], $generated_code);
+            fail_generation($mysqli, $prompt_submission_id, $solution_id, 'Generated code length out of range', $resp['model'], $generated_code, 'INTERNAL');
             $mysqli->close();
             continue;
         }

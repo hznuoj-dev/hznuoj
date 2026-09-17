@@ -1,0 +1,15 @@
+# Everything here is deployed to Linux (Apache + Docker image). Without this,
+# core.autocrlf=true checks these files out with CRLF on Windows, which breaks
+# the shebang of every script under docker/scripts (env: 'php\r': No such file
+# or directory) and silently corrupts shell scripts run inside the container.
+* text=auto eol=lf
+
+# Keep images and other binary assets untouched.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.gz binary
+*.pdf binary
